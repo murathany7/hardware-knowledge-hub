@@ -9,6 +9,7 @@ hardware/knowledge/deploy.sh): nothing can be saved or rebuilt, and Claude's con
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,6 @@ OUT = REPO / "hardware" / "CLAUDE.md"
 UI = HERE / "ui"
 PRINT = REPO / "hardware" / "print"
 PARAMS = REPO / "hardware" / "cad" / "parameters.json"
-SCRIPTS = [REPO / "hardware" / "cad" / n for n in ("box_v2.py", "enclosure.py", "ultrasonic_box.py", "camera_housing.py", "wheel_sensor.py", "rear_box.py")]
 PREVIEW = REPO / "hardware" / "cad" / "preview.py"
 PREVIEW_DIR = REPO / "hardware" / "cad" / "out" / "preview"
 PORT = int(os.environ.get("PORT", "8765"))  # the desktop app's preview may pick another port
@@ -120,8 +120,35 @@ STATUS = {"running": False, "ok": None, "log": "", "finished": 0.0}
 AGAIN = threading.Event()                      # parameters were saved again while a build was running
 
 
+def cad_models():
+    """Read the project's build list afresh. Validate every script before running the first one."""
+    models = json.loads(PARAMS.read_text(encoding="utf-8")).get("models", [])
+    if not isinstance(models, list):
+        raise ValueError("models must be a list in hardware/cad/parameters.json")
+    scripts, previews = set(), set()
+    for i, model in enumerate(models):
+        script = model.get("script") if isinstance(model, dict) else None
+        if not isinstance(script, str) or not re.fullmatch(r"[A-Za-z0-9_-]+\.py", script):
+            raise ValueError(f"models[{i}]: expected a Python filename in hardware/cad")
+        path = PARAMS.parent / script
+        if path.is_symlink() or not path.is_file() or script in scripts:
+            raise ValueError(f"models[{i}]: missing, linked or repeated script {script}")
+        scripts.add(script)
+        if "preview" in model:
+            key = model["preview"]
+            if not isinstance(key, str) or not key.isidentifier() or key in previews:
+                raise ValueError(f"models[{i}]: invalid or repeated preview")
+            previews.add(key)
+    return models
+
+
 def build_preview():
     """Regenerate the meshes the 3D view shows (hardware/cad/out/preview), from the saved parameters."""
+    try:
+        if not any("preview" in model for model in cad_models()):
+            return {"ok": True, "log": "No component previews configured."}
+    except (OSError, ValueError) as e:
+        return {"ok": False, "log": str(e)}
     py = python()
     if py is None:
         return {"ok": False, "log": "No .venv-cad found. Run: python3 -m venv .venv-cad && .venv-cad/bin/pip install -r hardware/requirements.txt"}
@@ -136,18 +163,25 @@ def rebuild():
 
 
 def _rebuild():
-    """Regenerate the STEP/STL/3MF files in hardware/print from the saved parameters, running the scripts' own fit checks, then the 3D view."""
+    """Run the project's CAD scripts and, if requested, build component previews."""
+    try:
+        models = cad_models()
+    except (OSError, ValueError) as e:
+        return {"ok": False, "log": str(e)}
+    if not models:
+        return {"ok": True, "log": "No CAD models configured."}
     py = python()
     if py is None:
         return {"ok": False, "log": "No .venv-cad found. Run: python3 -m venv .venv-cad && .venv-cad/bin/pip install -r hardware/requirements.txt"}
     logs, ok = [], True
-    for script in SCRIPTS:
+    for model in models:
+        script = PARAMS.parent / model["script"]
         r = subprocess.run([str(py), str(script), "--out", str(REPO / "hardware" / "print")], capture_output=True, text=True, timeout=600, check=False)
         ok = ok and r.returncode == 0
         logs.append(f"== {script.name}\n" + (r.stdout + r.stderr).strip())
         if not ok:
             break
-    if ok:
+    if ok and any("preview" in model for model in models):
         pv = build_preview()
         ok = pv["ok"]
         logs.append("== preview.py\n" + pv["log"])
@@ -271,8 +305,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/rebuild/status":
             return self.send(json.dumps(STATUS))
         if self.path.startswith("/api/preview/"):
-            f = (PREVIEW_DIR / (self.path.rsplit("/", 1)[1] + ".json")).resolve()
-            if f.parent != PREVIEW_DIR.resolve() or not f.is_file():
+            key = self.path.rsplit("/", 1)[1]
+            f = (PREVIEW_DIR / (key + ".json")).resolve()
+            try:
+                listed = any(model.get("preview") == key for model in cad_models())
+            except (OSError, ValueError) as e:
+                return self.send(json.dumps({"error": str(e)}), status=400)
+            if not listed or f.parent != PREVIEW_DIR.resolve() or not f.is_file():
                 return self.send(json.dumps({"error": "not built yet"}), status=404)
             return self.send(f.read_bytes())
         if self.path == "/api/models":

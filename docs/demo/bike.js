@@ -241,12 +241,12 @@
   }
 
   async function drawCad(box, m) {
-    if (!m.model) {
+    if (!params) params = await (await fetch("api/parameters")).json();
+    if (!m.model || !params.models?.some((entry) => entry.preview === m.model)) {
       box.replaceChildren(el("h3", { textContent: "Dimensions" }), el("p", { className: "hint", textContent: "No CAD model for this part yet." }));
       return;
     }
     box.replaceChildren(el("p", { className: "hint", textContent: "Loading dimensions..." }));
-    if (!params) params = await (await fetch("api/parameters")).json();
     if (!previews[m.model]) {
       let r = await fetch("api/preview/" + m.model);
       if (!r.ok) { await post("api/preview/build", {}); r = await fetch("api/preview/" + m.model); }

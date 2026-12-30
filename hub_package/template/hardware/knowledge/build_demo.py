@@ -10,9 +10,9 @@ import kb
 def build(destination):
     if destination.exists() and any(destination.iterdir()):
         raise SystemExit("Choose a new or empty output directory.")
-    previews = sorted(kb.PREVIEW_DIR.glob("*.json"))
-    required = {"box_v2", "camera_housing", "rear_box", "tray", "ultrasonic_box", "wheel_sensor"}
-    missing = required - {path.stem for path in previews}
+    required = [m["preview"] for m in kb.cad_models() if "preview" in m]
+    previews = [kb.PREVIEW_DIR / (key + ".json") for key in required]
+    missing = [path.stem for path in previews if not path.is_file()]
     if missing:
         raise SystemExit(f"Generate CAD previews first. Missing: {', '.join(sorted(missing))}")
 
@@ -32,8 +32,8 @@ def build(destination):
         '</header>\n<p class="demo-intro">New to hardware? Explore a real build. Start with where the parts go, '
         'then see how they connect and what changed along the way.</p>',
     )
-    index.write_text(page)
-    with (destination / "style.css").open("a") as css:
+    index.write_text(page, encoding="utf-8", newline="\n")
+    with (destination / "style.css").open("a", encoding="utf-8", newline="\n") as css:
         css.write("\n.demo-intro { margin: 0; padding: 8px 20px; color: var(--muted); }\n")
 
     api = destination / "api"

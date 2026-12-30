@@ -47,6 +47,20 @@ You can also open the files directly from `hardware/print/`. The hosted demo run
 
 Use **Notes** for your own parts, measurements, decisions, and build log. The Bike Logger diagrams and CAD controls are examples configured for that build. Project data lives in `hardware/knowledge/knowledge.json`, with the generated assistant-readable notes in `hardware/CLAUDE.md`.
 
+### Choose what to build
+
+Edit the `models` list in `hardware/cad/parameters.json` and reload the editor. To keep just the tray, replace the list with this one entry. Leave the separate `parameters` list in place.
+
+```json
+"models": [
+  {"script": "enclosure.py", "preview": "tray", "label": "Tray", "prefixes": ["bike_", "imu_lid"]}
+]
+```
+
+- **Rebuild 3D files** runs each listed Python script with `--out` pointing to `hardware/print/`. Use only trusted scripts directly in `hardware/cad/`. For your own script, `{"script": "bracket.py"}` is enough. Use `"models": []` for a project without CAD.
+- A **preview** shows the individual components. Its name selects a builder in `hardware/cad/preview.py`. The optional label appears in **3D Parts**. A finished STL whose name starts with a listed prefix uses that preview's dimensions. Use `defaultFile` for the STL to show first.
+- Rebuilding leaves existing files alone if a model is removed. The static demo copies only the listed previews and **all** finished STL files. Check `hardware/print/` before publishing.
+
 ## Contributing
 
 The hub is one Python file and a few plain JavaScript files, with no dependencies and no build step, so it is quick to get into. You do not need a 3D printer or a Raspberry Pi to help.

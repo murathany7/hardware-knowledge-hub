@@ -151,6 +151,79 @@ class ParametersTest(unittest.TestCase):
         self.assertEqual(kb.PARAMS.read_text(), self.before)
 
 
+class ModelListTest(unittest.TestCase):
+    def setUp(self):
+        self.doc = json.loads(kb.PARAMS.read_text())
+        self.addCleanup(kb.PARAMS.write_bytes, kb.PARAMS.read_bytes())
+
+    def configure(self, models):
+        kb.PARAMS.write_text(json.dumps({**self.doc, "models": models}))
+
+    def demo(self, name):
+        out = WORK / name
+        subprocess.run([sys.executable, str(kb.HERE / "build_demo.py"), str(out)], check=True, capture_output=True)
+        return {p.name for p in (out / "api" / "preview").iterdir()}
+
+    def test_starter_project_keeps_all_six_previews_after_a_save(self):
+        expected = {"box_v2", "tray", "camera_housing", "wheel_sensor", "ultrasonic_box", "rear_box"}
+        kb.save_params({"values": {}})
+        self.assertEqual({m["preview"] for m in kb.cad_models()}, expected)
+        self.assertEqual(self.demo("all-models"), expected)
+
+    def test_missing_preview_still_reports_the_model(self):
+        self.configure([{"script": "enclosure.py", "preview": "tray"}])
+        path = kb.PREVIEW_DIR / "tray.json"
+        self.addCleanup(path.write_bytes, path.read_bytes())
+        path.unlink()
+        result = subprocess.run([sys.executable, str(kb.HERE / "build_demo.py"), str(WORK / "missing")],
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing: tray", result.stderr)
+
+    def test_one_model_selects_its_script_and_only_its_preview(self):
+        self.configure([{"script": "enclosure.py", "preview": "tray"}])
+        with mock.patch.object(kb, "python", return_value=sys.executable), \
+                mock.patch.object(kb.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(kb.rebuild()["ok"])
+        self.assertEqual([Path(c.args[0][1]).name for c in run.call_args_list], ["enclosure.py", "preview.py"])
+        self.assertEqual(self.demo("one-model"), {"tray"})
+
+    def test_script_without_component_preview(self):
+        script = kb.PARAMS.parent / "bracket.py"
+        script.write_text("import sys\nprint('bracket', sys.argv[1])\n")
+        self.addCleanup(script.unlink)
+        self.configure([{"script": script.name}])
+        with mock.patch.object(kb, "python", return_value=sys.executable):
+            result = kb.rebuild()
+        self.assertTrue(result["ok"], result["log"])
+        self.assertIn("bracket --out", result["log"])
+        self.assertEqual(self.demo("script-only"), set())
+
+    def test_no_models_needs_neither_cad_nor_preview_files(self):
+        self.configure([])
+        with mock.patch.object(kb, "python", return_value=None):
+            self.assertTrue(kb.rebuild()["ok"])
+            self.assertTrue(kb.build_preview()["ok"])
+        self.assertEqual(self.demo("no-models"), set())
+        out = WORK / "no-meshes"
+        subprocess.run([sys.executable, str(kb.PREVIEW), "--out", str(out)], check=True, capture_output=True)
+        self.assertEqual(list(out.glob("*.json")), [])
+
+    def test_invalid_entries_stop_the_whole_build_before_any_script_runs(self):
+        first = {"script": "box_v2.py", "preview": "box_v2"}
+        with mock.patch.object(kb, "python", return_value=sys.executable), \
+                mock.patch.object(kb.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            for entry in (first, "bad", {}, {"script": "../knowledge/kb.py"}, {"script": "unknown.py"},
+                          {"script": "parameters.json"}, {"script": "enclosure.py", "preview": "../tray"},
+                          {"script": "enclosure.py", "preview": "box_v2"}):
+                with self.subTest(entry=entry):
+                    self.configure([first, entry])
+                    result = kb.rebuild()
+                    self.assertFalse(result["ok"])
+                    self.assertIn("models", result["log"])
+                    run.assert_not_called()
+
+
 class OpenModelTest(unittest.TestCase):
     def open(self, name, app, returncode=0):
         done = mock.Mock(returncode=returncode, stderr="")
@@ -260,6 +333,13 @@ class ServerTest(unittest.TestCase):
         connection.request(method, path, payload, headers or {})
         response = connection.getresponse()
         return response.status, response.read()
+
+    def test_preview_left_from_an_earlier_build_is_not_served(self):
+        self.addCleanup(kb.PARAMS.write_bytes, kb.PARAMS.read_bytes())
+        self.assertEqual(self.request("GET", "/api/preview/tray")[0], 200)
+        kb.PARAMS.write_text(json.dumps({"parameters": [], "models": []}))
+        self.assertEqual(self.request("GET", "/api/preview/tray")[0], 404)
+        self.assertTrue((kb.PREVIEW_DIR / "tray.json").is_file())
 
     def test_serves_the_editor_and_the_data(self):
         status, page = self.request("GET", "/")

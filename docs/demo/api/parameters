@@ -1,5 +1,13 @@
 {
  "_comment": "Dimensions of the tray in hardware/cad/enclosure.py. Edit here or in the editor (python3 hardware/knowledge/kb.py serve), then rebuild the 3D files.",
+ "models": [
+  {"script": "box_v2.py", "preview": "box_v2", "label": "Main box v2: body, lid, deck, hoods, mount", "prefixes": ["box_v2"], "defaultFile": "box_v2_body.stl"},
+  {"script": "camera_housing.py", "preview": "camera_housing", "label": "Camera housing: parts + dimensions", "prefixes": ["camera_"]},
+  {"script": "wheel_sensor.py", "preview": "wheel_sensor", "label": "Wheel sensor: parts + dimensions", "prefixes": ["wheel_sensor"]},
+  {"script": "enclosure.py", "preview": "tray", "label": "v1 tray (reference only)", "prefixes": ["bike_", "imu_lid"]},
+  {"script": "ultrasonic_box.py", "preview": "ultrasonic_box", "label": "v1 ultrasonic box (reference only)", "prefixes": ["ultrasonic_"]},
+  {"script": "rear_box.py", "preview": "rear_box", "label": "Rear box draft (not used)", "prefixes": ["rear_box_"]}
+ ],
  "parameters": [
   {
    "key": "W",

@@ -11,7 +11,15 @@ import os
 import pathlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PARAMS = {p["key"] for p in json.loads(pathlib.Path(HERE, "parameters.json").read_text())["parameters"]}
+CONFIG = json.loads(pathlib.Path(HERE, "parameters.json").read_text(encoding="utf-8"))
+PARAMS = {p["key"] for p in CONFIG["parameters"]}
+BUILDERS = {}
+
+
+def preview(build):
+    """Only the builders registered here may be selected by the project."""
+    BUILDERS[build.__name__] = build
+    return build
 
 
 def mesh(shape, tol=0.12):
@@ -26,6 +34,7 @@ def comp(cid, label, shape, params, kind="part", visible=True, hint=""):
             "params": [k for k in params if k in PARAMS], "v": v, "t": t}
 
 
+@preview
 def tray():
     import enclosure as e
     e.set_layout(False)
@@ -51,6 +60,7 @@ def tray():
     return {"model": "tray", "title": "Tray (standard)", "components": cs}
 
 
+@preview
 def ultrasonic_box():
     import ultrasonic_box as u
     ties = None
@@ -72,6 +82,7 @@ def ultrasonic_box():
     return {"model": "ultrasonic_box", "title": "Ultrasonic box", "components": cs, "general": {"label": "Print plate", "params": ["US_COUNT"]}}
 
 
+@preview
 def camera_housing():
     import camera_housing as c
     cs = [
@@ -101,6 +112,7 @@ def camera_housing():
     return {"model": "camera_housing", "title": "Camera housing", "components": cs}
 
 
+@preview
 def wheel_sensor():
     import wheel_sensor as w
     cs = [
@@ -119,6 +131,7 @@ def wheel_sensor():
     return {"model": "wheel_sensor", "title": "Wheel sensor", "components": cs}
 
 
+@preview
 def box_v2():
     import box_v2 as b
     import cadquery as cq
@@ -145,6 +158,7 @@ def box_v2():
     return {"model": "box_v2", "title": "Main box v2", "components": cs}
 
 
+@preview
 def rear_box():
     from enclosure import build_tray
     from rear_box import build
@@ -166,8 +180,12 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "out", "preview"))
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    for build in (box_v2, tray, ultrasonic_box, camera_housing, wheel_sensor, rear_box):
-        m = build()
+    keys = [model["preview"] for model in CONFIG.get("models", []) if "preview" in model]
+    for key in keys:
+        if key not in BUILDERS:
+            ap.error(f"Unknown component preview in parameters.json: {key}")
+    for key in keys:
+        m = BUILDERS[key]()
         with open(os.path.join(a.out, m["model"] + ".json"), "w") as f:
             json.dump(m, f, separators=(",", ":"))
         n = sum(len(c["t"]) // 3 for c in m["components"])

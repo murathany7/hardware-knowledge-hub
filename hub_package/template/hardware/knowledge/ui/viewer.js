@@ -13,13 +13,14 @@
   let cm = null; // component model: {key, title, components:[{id,label,kind,visible,params,buf,count,tris,color}], general, size, center}
   let sel = null, hov = null; // selected / hovered component id
   let busy = "";
-  const MODELS = [["box_v2", "Main box v2: body, lid, deck, hoods, mount"], ["camera_housing", "Camera housing: parts + dimensions"], ["wheel_sensor", "Wheel sensor: parts + dimensions"],
-    ["tray", "v1 tray (reference only)"], ["ultrasonic_box", "v1 ultrasonic box (reference only)"], ["rear_box", "Rear box draft (not used)"]];
+  // The same build list drives the local editor and the read-only demo.
+  const models = () => (Array.isArray(params?.models) ? params.models : []);
+  const previews = () => models().filter((m) => m?.preview);
   const PALETTE = [[0.35, 0.55, 0.8], [0.45, 0.7, 0.55], [0.8, 0.6, 0.35], [0.65, 0.5, 0.8], [0.8, 0.5, 0.55], [0.5, 0.7, 0.75]];
   const GHOST = [0.9, 0.62, 0.2];
   // Which component model (hardware/cad/preview.py) holds the dimensions of a finished file.
-  const modelOf = (name) => (name.startsWith("ultrasonic_") ? "ultrasonic_box" : name.startsWith("camera_") ? "camera_housing"
-    : name.startsWith("box_v2") ? "box_v2" : name.startsWith("rear_box_") ? "rear_box" : name.startsWith("wheel_sensor") ? "wheel_sensor" : "tray");
+  const modelOf = (name) => previews().find((m) =>
+    Array.isArray(m.prefixes) && m.prefixes.some((prefix) => name.startsWith(prefix)))?.preview;
   const cam = { yaw: -0.8, pitch: 0.6, dist: 1, pan: [0, 0] };
 
   const vs = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat3 nm; varying vec3 v;
@@ -366,7 +367,7 @@
 
   // ---- list of parts / models
   function drawList() {
-    const comp = MODELS.map(([key, label]) => {
+    const comp = previews().map(({ preview: key, label = key }) => {
       const b = el("button", { className: cm && cm.key === key ? "on" : "" }, label, el("small", {}, readonly ? "click a part to see its dimensions" : "click a part, edit its dimensions"));
       b.onclick = async () => { selected = null; mesh = null; fm = null; $("studio").hidden = true; await loadModel(key, false); drawList(); };
       return b;
@@ -380,11 +381,15 @@
   }
 
   async function refresh() {
+    await ensureParams();
     const list = await (await fetch("api/models")).json();
     const prev = parts.find((p) => p.name === selected);
-    const now = list.find((p) => p.name === selected);
     parts = list;
-    if (!cm && !selected && list.length) selected = (list.find((p) => p.name.startsWith("box_v2_body")) || list[0]).name;
+    if (!cm && !selected && list.length) {
+      const preferred = models().find((m) => m?.defaultFile)?.defaultFile;
+      selected = (list.find((p) => p.name === preferred) || list[0]).name;
+    }
+    const now = list.find((p) => p.name === selected);
     $("studio").hidden = !now || !!cm;
     drawList();
     if (!cm && selected && (!prev || !now || prev.mtime !== now.mtime || !mesh)) load(selected);
@@ -396,6 +401,11 @@
   };
   // Used by the Bike page: open a component model with one of its components selected.
   window.open3D = async (key, compId) => {
+    await ensureParams();
+    if (!previews().some((m) => m.preview === key)) {
+      showView("3d");
+      return;
+    }
     selected = null; mesh = null; fm = null; $("studio").hidden = true;
     await loadModel(key, false);
     showView("3d");
